@@ -1,0 +1,15 @@
+stages: [test]
+
+test:
+  stage: test
+  image: python:3.13-slim
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
+    - pip install --quiet -e ".[dev]"
+  script:
+    - ruff check .
+    - ruff format --check .
+    - pytest -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

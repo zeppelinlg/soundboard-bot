@@ -1,0 +1,23 @@
+[Unit]
+Description=Soundboard Discord (bot et interface web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=soundboard
+Group=soundboard
+EnvironmentFile=/etc/soundboard-bot/soundboard-bot.env
+ExecStart=/opt/soundboard-bot/venv/bin/soundboard-bot
+StateDirectory=soundboard-bot
+Restart=on-failure
+RestartSec=10
+# 2 = erreur de configuration (jeton refusé, intent manquant) : relancer ne servirait à rien.
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

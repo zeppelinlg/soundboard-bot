@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Soundboard</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <img src="/static/icon.svg" alt="" width="32" height="32">
+  <h1>Soundboard</h1>
+  <p class="status" id="bot-status" role="status"></p>
+  <div class="who">
+    <span id="user-name"></span>
+    <button type="button" class="link" id="logout">Déconnexion</button>
+  </div>
+</header>
+
+<main>
+  <p class="banner" id="voice-banner"></p>
+
+  <div class="toolbar">
+    <input type="search" id="search" placeholder="Rechercher un son ou un mot…" aria-label="Rechercher">
+    <select id="sort" aria-label="Trier les sons">
+      <option value="name">Par nom</option>
+      <option value="recent">Derniers ajoutés</option>
+      <option value="plays">Les plus joués</option>
+    </select>
+    <button type="button" class="btn danger" id="stop" hidden>Couper le son</button>
+    <button type="button" class="btn primary" id="add">Ajouter un son</button>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="empty" hidden></p>
+</main>
+
+<dialog id="sound-dialog" aria-labelledby="sound-dialog-title">
+  <form id="sound-form" novalidate>
+    <h2 id="sound-dialog-title">Ajouter un son</h2>
+    <label class="file-field" id="file-field">
+      <input type="file" id="file" accept="audio/*,video/mp4,video/webm,.mp3,.wav,.ogg,.opus,.flac,.m4a,.aac,.webm,.mkv,.wma,.aiff">
+      <span id="file-label">Choisis un fichier audio, ou dépose-le ici</span>
+      <small id="file-hint"></small>
+    </label>
+    <label>Nom
+      <input type="text" id="name" maxlength="60" autocomplete="off">
+    </label>
+    <label>Mot déclencheur
+      <input type="text" id="trigger" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="ex. bruh">
+    </label>
+    <fieldset>
+      <legend>Quand le jouer ?</legend>
+      <label class="radio"><input type="radio" name="mode" value="exact" checked> Quand un message est exactement ce mot</label>
+      <label class="radio"><input type="radio" name="mode" value="contains"> Dès que le mot apparaît dans un message</label>
+    </fieldset>
+    <p class="form-error" id="form-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="cancel">Annuler</button>
+      <button type="submit" class="btn primary" id="submit">Ajouter</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="delete-dialog" aria-labelledby="delete-title">
+  <form id="delete-form">
+    <h2 id="delete-title">Supprimer ce son ?</h2>
+    <p id="delete-text"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="delete-cancel">Annuler</button>
+      <button type="submit" class="btn danger">Supprimer</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="dropzone" id="dropzone" hidden>Dépose le fichier pour l'ajouter</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

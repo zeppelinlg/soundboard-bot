@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "soundboard-bot"
+version = "0.1.0"
+description = "Bot Discord soundboard : un mot dans le chat, le bot rejoint le vocal, joue le son et repart. Interface web pour gérer les sons."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "discord.py[voice]>=2.7.1,<2.8",
+    # discord.py 2.7.1 ne sait pas piloter davey 0.2 : les clés du chiffrement vocal (DAVE) ne
+    # sont plus appliquées et le bot devient muet. Borne à lever quand Rapptz/discord.py#10548
+    # sera publié.
+    "davey>=0.1.0,<0.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+soundboard-bot = "soundboard.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+soundboard = ["static/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 104
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S"]
+ignore = [
+    "ASYNC109", # _run(timeout=) borne un sous-processus, pas une coroutine annulable
+    "S101", # assert dans les tests
+    "S603", # sous-processus : arguments construits par nous, jamais par un shell
+    "S607", # ffmpeg / ffprobe résolus par le PATH
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "ASYNC"]
