@@ -19,6 +19,7 @@ class PlayOutcome(StrEnum):
     NO_PERMISSION = "no_permission"
     CHANNEL_FULL = "channel_full"
     QUEUE_FULL = "queue_full"
+    DISCREET = "discreet"
     OFFLINE = "offline"
 
 
@@ -28,6 +29,7 @@ PLAY_ERRORS = {
     PlayOutcome.CHANNEL_FULL: "Ce salon vocal est complet.",
     PlayOutcome.QUEUE_FULL: "Trop de sons en attente, réessaie dans un instant.",
     PlayOutcome.OFFLINE: "Le bot n'est pas connecté à Discord.",
+    PlayOutcome.DISCREET: "Ce son ne peut pas être joué pour l'instant.",
 }
 
 

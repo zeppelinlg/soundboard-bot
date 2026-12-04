@@ -88,9 +88,13 @@ class FakeGuild:
 
 
 class FakeMessage:
-    def __init__(self, guild, content: str, channel=None, *, is_bot: bool = False) -> None:
+    def __init__(
+        self, guild, content: str, channel=None, *, is_bot: bool = False, author_id: int = 42
+    ) -> None:
         self.guild, self.content = guild, content
-        self.author = SimpleNamespace(bot=is_bot, voice=channel and SimpleNamespace(channel=channel))
+        self.author = SimpleNamespace(
+            id=author_id, bot=is_bot, voice=channel and SimpleNamespace(channel=channel)
+        )
         self.reactions: list[str] = []
 
     async def add_reaction(self, emoji: str) -> None:
@@ -283,8 +287,8 @@ class FakeResponse:
         self.messages.append((content, ephemeral))
 
 
-def interaction_for(bot, guild, channel=None):
-    user = SimpleNamespace(voice=channel and SimpleNamespace(channel=channel))
+def interaction_for(bot, guild, channel=None, user_id=42):
+    user = SimpleNamespace(id=user_id, voice=channel and SimpleNamespace(channel=channel))
     return SimpleNamespace(client=bot, guild_id=guild.id, user=user, response=FakeResponse())
 
 
@@ -434,3 +438,84 @@ async def test_panel_command_is_for_server_managers_and_bot_owners(bot):
     assert bot._is_owner(42) and not bot._is_owner(7)
     bot._application = SimpleNamespace(team=None, owner=SimpleNamespace(id=1))
     assert bot._is_owner(1) and not bot._is_owner(42)
+
+
+# --- sons discrets : cachés et coupés en présence des personnes désignées ---
+
+BOSS = 900
+
+
+@pytest.fixture
+def discreet(bot, store, config):
+    """Le son « bruh » devient discret, à cacher de la personne BOSS."""
+    object.__setattr__(config, "discreet_user_ids", frozenset({BOSS}))
+    return store.set_discreet(store.match("bruh").id, True)
+
+
+async def test_discreet_sound_plays_normally_without_the_designated_person(bot, guild, discreet):
+    general = guild.voice_channels[0]
+    await bot.on_message(FakeMessage(guild, "bruh", general))
+    await idle(bot, guild)
+    assert ("joined", "Général") in guild.log
+
+
+async def test_discreet_sound_does_not_start_when_designated_person_is_in_the_channel(
+    bot, guild, discreet
+):
+    general = guild.voice_channels[0]
+    general.voice_states[BOSS] = object()
+    message = FakeMessage(guild, "bruh", general)
+    await bot.on_message(message)
+    assert guild.log == [] and message.reactions == []  # aucune trace, pas même une réaction
+    assert bot.request_play(discreet, general) is PlayOutcome.DISCREET
+    # Un son ordinaire, lui, part normalement.
+    await bot.on_message(FakeMessage(guild, "gg", general))
+    await idle(bot, guild)
+    assert ("joined", "Général") in guild.log
+
+
+async def test_discreet_sound_is_cut_when_designated_person_joins(bot, guild, store, discreet):
+    general, games = guild.voice_channels
+    guild.pace = 0.02  # lecture en temps réel : ~1 s
+    bot.request_play(discreet, general)
+    bot.request_play(discreet, general)  # un second en attente : il ne doit pas partir non plus
+    await asyncio.sleep(0.2)
+
+    boss = SimpleNamespace(id=BOSS)
+    await bot.on_voice_state_update(boss, SimpleNamespace(channel=None), SimpleNamespace(channel=games))
+    assert bot.players.for_guild(guild).active  # autre salon : rien ne change
+
+    general.voice_states[BOSS] = object()
+    await bot.on_voice_state_update(
+        boss, SimpleNamespace(channel=games), SimpleNamespace(channel=general)
+    )
+    await idle(bot, guild)
+    played = [entry for entry in guild.log if entry[0] == "played"]
+    assert len(played) == 1 and played[0][2] < 40  # coupé net, et le second n'a pas joué
+    assert guild.voice_client is None
+
+
+async def test_ordinary_sound_keeps_playing_when_designated_person_joins(bot, guild, store, discreet):
+    general = guild.voice_channels[0]
+    guild.pace = 0.005
+    bot.request_play(store.match("gg"), general)
+    await asyncio.sleep(0.05)
+    general.voice_states[BOSS] = object()
+    await bot.on_voice_state_update(
+        SimpleNamespace(id=BOSS), SimpleNamespace(channel=None), SimpleNamespace(channel=general)
+    )
+    await idle(bot, guild)
+    assert [entry for entry in guild.log if entry[0] == "played"][0][2] > 40
+
+
+async def test_discreet_sound_is_invisible_to_the_designated_person(bot, guild, discreet):
+    from soundboard import panel
+
+    general = guild.voice_channels[0]
+    # Elle tape le mot ou clique un vieux bouton : rien, comme si le son n'existait pas.
+    await bot.on_message(FakeMessage(guild, "bruh", general, author_id=BOSS))
+    click = interaction_for(bot, guild, general, user_id=BOSS)
+    await panel.PlayButton(discreet.id, "bruh").callback(click)
+    assert guild.log == [] and click.response.messages == [("Ce son n'existe plus.", True)]
+    # Le panneau, vu de tout le serveur, ne le montre à personne.
+    assert [sound.name for sound in bot._panel_sounds()] == ["gg"]

@@ -221,9 +221,19 @@ async def _json_body(request: web.Request) -> dict[str, Any]:
 
 def _existing_sound(request: web.Request) -> Any:
     sound = request.app[STORE].get(request.match_info["id"])
-    if sound is None:
+    # Un son discret n'existe pas pour les personnes à qui il doit rester caché.
+    if sound is None or request.app[CONFIG].hidden_from(sound, request[USER]["id"]):
         raise ApiError(404, "Ce son n'existe plus.", "missing")
     return sound
+
+
+def _may_mark_discreet(request: web.Request) -> bool:
+    user_id = request[USER]["id"]
+    return not (user_id.isdigit() and int(user_id) in request.app[CONFIG].discreet_user_ids)
+
+
+def _wants_discreet(value: object) -> bool:
+    return str(value).strip().lower() in ("1", "true", "on", "oui")
 
 
 async def api_state(request: web.Request) -> web.Response:
@@ -240,7 +250,12 @@ async def api_state(request: web.Request) -> web.Response:
                 "max_duration_s": config.max_duration_s,
             },
             "stop_word": config.stop_word,
-            "sounds": [sound.public() for sound in app[STORE].all()],
+            "can_mark_discreet": _may_mark_discreet(request),
+            "sounds": [
+                sound.public()
+                for sound in app[STORE].all()
+                if not config.hidden_from(sound, request[USER]["id"])
+            ],
         }
     )
 
@@ -262,7 +277,7 @@ async def api_upload(request: web.Request) -> web.Response:
             if part.name == "file" and not received:
                 received = True
                 await _save_part(part, upload, config.max_upload_bytes)
-            elif part.name in ("name", "trigger", "match_mode"):
+            elif part.name in ("name", "trigger", "match_mode", "discreet"):
                 fields[part.name] = await _read_text(part)
         if not received:
             raise ApiError(400, "Choisis un fichier audio.", "file")
@@ -304,6 +319,8 @@ async def api_upload(request: web.Request) -> web.Response:
     finally:
         upload.unlink(missing_ok=True)
 
+    if _may_mark_discreet(request) and _wants_discreet(fields.get("discreet", "")):
+        sound = app[STORE].set_discreet(sound.id, True) or sound
     log.info("Son ajouté par %s : « %s » (mot « %s »)", sound.uploader_name, name, trigger)
     app[BOT].sounds_changed()
     return web.json_response(sound.public(), status=201)
@@ -326,6 +343,8 @@ async def api_update(request: web.Request) -> web.Response:
         raise ApiError(409, f"Le mot « {trigger} » déclenche déjà un autre son.", "trigger") from None
     if updated is None:
         raise ApiError(404, "Ce son n'existe plus.", "missing")
+    if "discreet" in body and _may_mark_discreet(request):
+        updated = app[STORE].set_discreet(current.id, _wants_discreet(body["discreet"])) or updated
     app[BOT].sounds_changed()
     return web.json_response(updated.public())
 

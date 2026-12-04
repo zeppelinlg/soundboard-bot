@@ -116,6 +116,7 @@ function card(sound) {
   word.textContent = sound.trigger;
   trigger.append(word);
   if (sound.match_mode === "contains") trigger.append(" même dans une phrase");
+  if (sound.discreet) trigger.append(" · discret");
 
   const meta = document.createElement("span");
   meta.className = "card-meta";
@@ -227,6 +228,8 @@ function openDialog(sound, file) {
   $("file-field").hidden = Boolean(sound);
   const megabytes = Math.round(state.limits.max_upload_bytes / 1024 / 1024);
   $("file-hint").textContent = `${state.limits.max_duration_s} s et ${megabytes} Mo au plus`;
+  $("discreet-field").hidden = !state.can_mark_discreet;
+  $("discreet").checked = Boolean(sound && sound.discreet);
   if (sound) {
     $("name").value = sound.name;
     $("trigger").value = sound.trigger;
@@ -269,13 +272,16 @@ async function submitSound(event) {
   submit.textContent = editingId ? "Enregistrement…" : "Envoi et conversion…";
   try {
     if (editingId) {
-      await api("PATCH", `/api/sounds/${editingId}`, { name, trigger, match_mode: mode });
+      const changes = { name, trigger, match_mode: mode };
+      if (state.can_mark_discreet) changes.discreet = $("discreet").checked;
+      await api("PATCH", `/api/sounds/${editingId}`, changes);
       toast("Son modifié.");
     } else {
       const form = new FormData();
       form.append("name", name);
       form.append("trigger", trigger);
       form.append("match_mode", mode);
+      if (state.can_mark_discreet && $("discreet").checked) form.append("discreet", "1");
       form.append("file", file);
       await api("POST", "/api/sounds", form);
       toast(`« ${name} » est prêt : tape « ${trigger} » sur Discord.`);

@@ -17,6 +17,10 @@ Une interface web sert à envoyer de nouveaux sons, choisir leur mot, les écout
 - **`/panneau`** (réservé à qui peut gérer le serveur et aux propriétaires du bot) pose dans le salon courant un panneau de
   boutons, un par son, qui se met à jour quand la bibliothèque change. Le bot doit pouvoir
   « Envoyer des messages » dans ce salon.
+- **Sons discrets** : un son marqué « Discret » ne figure pas sur le panneau, reste invisible des
+  personnes listées dans `SOUNDBOARD_DISCREET_USER_IDS`, ne part pas si l'une d'elles est dans le
+  salon vocal et se coupe si elle y entre. Le mot tapé dans le chat, lui, reste visible de tous :
+  préférer `/son` ou l'interface web pour le déclencher.
 - **Interface web** : clic sur un son = lecture dans ton salon vocal (ou dans le navigateur si
   tu n'es pas en vocal). Envoi par glisser-déposer.
 - À l'envoi, chaque son est contrôlé, débarrassé de ses silences de début et de fin, ramené à

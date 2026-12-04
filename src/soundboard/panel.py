@@ -86,7 +86,7 @@ async def play_from_interaction(
         )
         return
     sound = bot.store.get(sound_id)
-    if sound is None:
+    if sound is None or bot.config.hidden_from(sound, interaction.user.id):
         await interaction.response.send_message("Ce son n'existe plus.", ephemeral=True)
         return
     voice = getattr(interaction.user, "voice", None)
