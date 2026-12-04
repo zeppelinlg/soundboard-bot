@@ -60,6 +60,8 @@ class Sound:
     created_at: str
     play_count: int = 0
     last_played_at: str | None = None
+    # Discret : ni montré ni joué en présence des personnes de SOUNDBOARD_DISCREET_USER_IDS.
+    discreet: bool = False
 
     def public(self) -> dict[str, object]:
         data = asdict(self)
@@ -89,6 +91,7 @@ def _from_row(row: sqlite3.Row) -> Sound:
         created_at=row["created_at"],
         play_count=row["play_count"],
         last_played_at=row["last_played_at"],
+        discreet=bool(row["discreet"]),
     )
 
 
@@ -101,6 +104,9 @@ class SoundStore:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
+        columns = {row["name"] for row in self._db.execute("PRAGMA table_info(sounds)")}
+        if "discreet" not in columns:  # bases créées avant les sons discrets
+            self._db.execute("ALTER TABLE sounds ADD COLUMN discreet INTEGER NOT NULL DEFAULT 0")
         self._sounds = {row["id"]: _from_row(row) for row in self._db.execute("SELECT * FROM sounds")}
         self._index = self._build_index()
         self._reconcile_files()
@@ -209,6 +215,16 @@ class SoundStore:
         updated = replace(
             current, name=name, trigger=trigger, trigger_key=trigger_key, match_mode=match_mode
         )
+        self._sounds[sound_id] = updated
+        self._index = self._build_index()
+        return updated
+
+    def set_discreet(self, sound_id: str, discreet: bool) -> Sound | None:
+        current = self._sounds.get(sound_id)
+        if current is None:
+            return None
+        self._db.execute("UPDATE sounds SET discreet = ? WHERE id = ?", (int(discreet), sound_id))
+        updated = replace(current, discreet=discreet)
         self._sounds[sound_id] = updated
         self._index = self._build_index()
         return updated

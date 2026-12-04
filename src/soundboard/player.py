@@ -25,6 +25,8 @@ ENCRYPTION_WAIT_S = 3.0
 PLAYBACK_MARGIN_S = 15.0
 
 SourceFactory = Callable[[Path], discord.AudioSource]
+# Dernier contrôle juste avant de jouer : (son, salon) -> le son peut-il partir maintenant ?
+MayPlay = Callable[[Sound, Any], bool]
 
 
 def opus_file_source(path: Path) -> discord.AudioSource:
@@ -55,6 +57,7 @@ class GuildPlayer:
         join_delay_s: float,
         leave_delay_s: float,
         source_factory: SourceFactory,
+        may_play: MayPlay,
     ) -> None:
         self._guild = guild
         self._store = store
@@ -62,6 +65,8 @@ class GuildPlayer:
         self._join_delay_s = join_delay_s
         self._leave_delay_s = leave_delay_s
         self._source_factory = source_factory
+        self._may_play = may_play
+        self._current: _Item | None = None
         self._queue: deque[_Item] = deque()
         self._wakeup = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -94,6 +99,18 @@ class GuildPlayer:
             voice.stop()
         self._wakeup.set()
         return True
+
+    def drop(self, unwanted: Callable[[Sound, Any], bool]) -> bool:
+        """Retire de la file les sons désignés et coupe celui qui joue s'il en fait partie."""
+        before = len(self._queue)
+        self._queue = deque(item for item in self._queue if not unwanted(item.sound, item.channel))
+        dropped = len(self._queue) != before
+        current, voice = self._current, self._voice
+        if current is not None and unwanted(current.sound, current.channel):
+            if voice is not None and voice.is_playing():
+                voice.stop()
+            dropped = True
+        return dropped
 
     async def shutdown(self) -> None:
         task, self._task = self._task, None
@@ -131,6 +148,8 @@ class GuildPlayer:
         path = self._store.path(item.sound.id)
         if self._store.get(item.sound.id) is None or not path.is_file():
             return  # supprimé pendant qu'il attendait
+        if not self._may_play(item.sound, item.channel):
+            return  # son discret : quelqu'un à qui il doit rester caché est arrivé entre-temps
 
         voice, fresh = await self._join(item.channel)
         if fresh:
@@ -151,15 +170,18 @@ class GuildPlayer:
         except Exception:
             source.cleanup()
             raise
+        self._current = item
         self._store.record_play(item.sound.id)
 
         timeout = item.sound.duration_ms / 1000 + PLAYBACK_MARGIN_S
         try:
             error = await asyncio.wait_for(finished, timeout)
         except TimeoutError:
+            self._current = None
             log.warning("« %s » n'a pas fini dans le temps imparti : arrêt forcé", item.sound.name)
             voice.stop()
             return
+        self._current = None
         if error is not None:
             log.warning("Lecture de « %s » interrompue : %s", item.sound.name, error)
 
@@ -217,6 +239,7 @@ class Players:
         join_delay_s: float,
         leave_delay_s: float,
         source_factory: SourceFactory = opus_file_source,
+        may_play: MayPlay = lambda sound, channel: True,
     ) -> None:
         self._options = {
             "store": store,
@@ -224,6 +247,7 @@ class Players:
             "join_delay_s": join_delay_s,
             "leave_delay_s": leave_delay_s,
             "source_factory": source_factory,
+            "may_play": may_play,
         }
         self._players: dict[int, GuildPlayer] = {}
 
@@ -232,6 +256,10 @@ class Players:
         if player is None:
             player = self._players[guild.id] = GuildPlayer(guild, **self._options)
         return player
+
+    def drop(self, guild_id: int, unwanted: Callable[[Sound, Any], bool]) -> bool:
+        player = self._players.get(guild_id)
+        return player.drop(unwanted) if player is not None else False
 
     def stop(self, guild_id: int) -> bool:
         player = self._players.get(guild_id)

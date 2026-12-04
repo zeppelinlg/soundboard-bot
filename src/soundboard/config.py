@@ -66,6 +66,7 @@ class Config:
     host: str
     port: int
     guild_ids: frozenset[int]
+    discreet_user_ids: frozenset[int]
     max_upload_bytes: int
     max_duration_s: float
     max_queue: int
@@ -90,6 +91,14 @@ class Config:
     @property
     def secure_cookies(self) -> bool:
         return self.public_url.startswith("https://")
+
+    def hidden_from(self, sound: object, user_id: int | str) -> bool:
+        """Ce son discret doit-il rester invisible de cette personne ?"""
+        return (
+            bool(getattr(sound, "discreet", False))
+            and str(user_id).isdigit()
+            and int(user_id) in self.discreet_user_ids
+        )
 
     def guild_allowed(self, guild_id: int) -> bool:
         return not self.guild_ids or guild_id in self.guild_ids
@@ -130,6 +139,17 @@ class Config:
                 )
             guild_ids.add(int(part))
 
+        discreet_user_ids: set[int] = set()
+        for part in env.get("SOUNDBOARD_DISCREET_USER_IDS", "").replace(";", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if not part.isdigit():
+                raise ConfigError(
+                    f"SOUNDBOARD_DISCREET_USER_IDS : {part!r} n'est pas un identifiant Discord."
+                )
+            discreet_user_ids.add(int(part))
+
         loudness = -abs(_number(env, "SOUNDBOARD_LOUDNESS_LUFS", 18, minimum=-70))
         if not -40 <= loudness <= -5:
             raise ConfigError("SOUNDBOARD_LOUDNESS_LUFS doit être compris entre -40 et -5.")
@@ -141,6 +161,7 @@ class Config:
             host=env.get("SOUNDBOARD_HOST", "").strip() or "127.0.0.1",
             port=port,
             guild_ids=frozenset(guild_ids),
+            discreet_user_ids=frozenset(discreet_user_ids),
             max_upload_bytes=int(_number(env, "SOUNDBOARD_MAX_UPLOAD_MB", 20, minimum=1) * 1024**2),
             max_duration_s=_number(env, "SOUNDBOARD_MAX_DURATION_S", 30, minimum=1),
             max_queue=int(_number(env, "SOUNDBOARD_MAX_QUEUE", 5, minimum=1)),

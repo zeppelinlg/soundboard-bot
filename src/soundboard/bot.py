@@ -71,6 +71,7 @@ class SoundboardBot(discord.Client):
             join_delay_s=config.join_delay_s,
             leave_delay_s=config.leave_delay_s,
             source_factory=source_factory,
+            may_play=lambda sound, channel: not self._discreet_blocked(sound, channel),
         )
         self.tree = app_commands.CommandTree(self)
         self._stop_key = normalize(config.stop_word)
@@ -105,6 +106,7 @@ class SoundboardBot(discord.Client):
         served = [g.name for g in self.guilds if self.config.guild_allowed(g.id)]
         ignored = [g.name for g in self.guilds if not self.config.guild_allowed(g.id)]
         log.info("Connecté à Discord en tant que %s ; serveurs servis : %s", self.user, served)
+        self.sounds_changed()  # un changement fait juste avant un redémarrage n'a pas été affiché
         if ignored:
             log.warning("Serveurs ignorés (absents de SOUNDBOARD_GUILD_IDS) : %s", ignored)
         if not served and self.application_id:
@@ -144,7 +146,7 @@ class SoundboardBot(discord.Client):
         @app_commands.guild_install()
         async def son(interaction: discord.Interaction, nom: str) -> None:
             sound = self.store.get(nom) or self._find_sound(nom)
-            if sound is None:
+            if sound is None or self.config.hidden_from(sound, interaction.user.id):
                 await interaction.response.send_message(
                     f"Aucun son ne s'appelle « {nom} ».", ephemeral=True
                 )
@@ -159,7 +161,8 @@ class SoundboardBot(discord.Client):
             return [
                 app_commands.Choice(name=f"{sound.name} ({sound.trigger})"[:100], value=sound.id)
                 for sound in self.store.all()
-                if needle in normalize(sound.name) or needle in sound.trigger_key
+                if (needle in normalize(sound.name) or needle in sound.trigger_key)
+                and not self.config.hidden_from(sound, interaction.user.id)
             ][:25]
 
         @self.tree.command(
@@ -206,7 +209,7 @@ class SoundboardBot(discord.Client):
         try:
             # Même salon : on réécrit en place. Autre salon : nouveau panneau, l'ancien est retiré.
             reuse = previous[1] if previous and previous[0] == channel.id else []
-            message_ids = await panel.render(channel, self.store.all(), reuse)
+            message_ids = await panel.render(channel, self._panel_sounds(), reuse)
         except discord.Forbidden:
             await interaction.followup.send(
                 "Je n'ai pas le droit d'écrire ici : donne-moi « Voir le salon » et « Envoyer des "
@@ -239,7 +242,7 @@ class SoundboardBot(discord.Client):
             if channel is None:
                 continue  # salon supprimé ou bot retiré : le panneau reviendra avec `/panneau`
             try:
-                kept = await panel.render(channel, self.store.all(), message_ids)
+                kept = await panel.render(channel, self._panel_sounds(), message_ids)
             except discord.HTTPException as exc:
                 log.warning("Panneau du serveur %s non mis à jour : %s", guild_id, exc)
                 continue
@@ -280,7 +283,7 @@ class SoundboardBot(discord.Client):
             return
 
         sound = self.store.match(key)
-        if sound is None:
+        if sound is None or self.config.hidden_from(sound, message.author.id):
             return
         voice = getattr(message.author, "voice", None)
         outcome = self.request_play(sound, voice.channel if voice else None)
@@ -311,9 +314,33 @@ class SoundboardBot(discord.Client):
             and not permissions.move_members
         ):
             return PlayOutcome.CHANNEL_FULL
+        if self._discreet_blocked(sound, channel):
+            return PlayOutcome.DISCREET
         if not self.players.for_guild(channel.guild).enqueue(sound, channel):
             return PlayOutcome.QUEUE_FULL
         return PlayOutcome.OK
+
+    # --- sons discrets ------------------------------------------------------------------
+
+    def _discreet_blocked(self, sound: Sound, channel: Any) -> bool:
+        """Un son discret ne part pas dans un salon où se trouve une personne à qui le cacher."""
+        if not sound.discreet:
+            return False
+        return any(uid in channel.voice_states for uid in self.config.discreet_user_ids)
+
+    def _panel_sounds(self) -> list[Sound]:
+        # Le panneau est vu de tout le serveur : les sons discrets n'y figurent jamais.
+        return [sound for sound in self.store.all() if not sound.discreet]
+
+    async def on_voice_state_update(self, member: Any, before: Any, after: Any) -> None:
+        """Coupe un son discret dès qu'une personne à qui le cacher entre dans le salon."""
+        if member.id not in self.config.discreet_user_ids or after.channel is None:
+            return
+        arrived = after.channel
+        if self.players.drop(
+            arrived.guild.id, lambda sound, channel: sound.discreet and channel.id == arrived.id
+        ):
+            log.info("Son discret coupé : une personne désignée a rejoint « %s »", arrived.name)
 
     # --- côté interface web (protocole BotLink) -----------------------------------------
 

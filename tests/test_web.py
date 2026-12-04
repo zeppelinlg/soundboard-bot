@@ -183,3 +183,61 @@ async def test_upload_refusals_leave_nothing_behind(client, config, tone, tmp_pa
 async def test_unknown_sound(client):
     assert (await client.post(f"/api/sounds/{'f' * 12}/play", headers=CSRF)).status == 404
     assert (await client.delete("/api/sounds/../../etc", headers=CSRF)).status == 404
+
+
+async def test_discreet_sound_is_hidden_from_designated_person(anonymous, signer, config, store, tone):
+    object.__setattr__(config, "discreet_user_ids", frozenset({900}))
+
+    async def login(uid):
+        anonymous.session.cookie_jar.clear()
+        token = signer.issue(LOGIN, 60, uid=uid, name="x")
+        await anonymous.get("/auth", params={"token": token}, allow_redirects=False)
+
+    await login("42")
+    created = await (await upload(anonymous, tone, trigger="secret", discreet="1")).json()
+    assert created["discreet"] is True
+    state = await (await anonymous.get("/api/state")).json()
+    assert state["can_mark_discreet"] and [s["id"] for s in state["sounds"]] == [created["id"]]
+
+    await login("900")
+    state = await (await anonymous.get("/api/state")).json()
+    assert state["sounds"] == [] and state["can_mark_discreet"] is False
+    for method, path in (("get", "/audio"), ("post", "/play"), ("delete", ""), ("patch", "")):
+        call = getattr(anonymous, method)
+        response = await call(f"/api/sounds/{created['id']}{path}", headers=CSRF, json={})
+        assert response.status == 404, (method, path)
+    # Elle ne peut pas non plus marquer un son comme discret.
+    own = await (await upload(anonymous, tone, trigger="autre", discreet="1")).json()
+    assert own["discreet"] is False
+
+    await login("42")
+    shown = await anonymous.patch(
+        f"/api/sounds/{created['id']}", json={"discreet": False}, headers=CSRF
+    )
+    assert (await shown.json())["discreet"] is False
+
+
+def test_database_from_before_discreet_sounds_is_migrated(config):
+    import sqlite3
+
+    from soundboard.store import SoundStore
+
+    config.sounds_dir.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(config.db_path)
+    db.execute(
+        "CREATE TABLE sounds (id TEXT PRIMARY KEY, name TEXT NOT NULL, trigger_word TEXT NOT NULL,"
+        " trigger_key TEXT NOT NULL UNIQUE, match_mode TEXT NOT NULL, duration_ms INTEGER NOT NULL,"
+        " size_bytes INTEGER NOT NULL, uploader_id TEXT NOT NULL, uploader_name TEXT NOT NULL,"
+        " created_at TEXT NOT NULL, play_count INTEGER NOT NULL DEFAULT 0, last_played_at TEXT)"
+    )
+    db.execute(
+        "INSERT INTO sounds VALUES ('aaaaaaaaaaaa','Vieux','vieux','vieux','exact',"
+        "1000,3,'1','x','2026',0,NULL)"
+    )
+    db.commit()
+    db.close()
+    (config.sounds_dir / "aaaaaaaaaaaa.ogg").write_bytes(b"ogg")
+    store = SoundStore(config.db_path, config.sounds_dir)
+    assert store.get("aaaaaaaaaaaa").discreet is False
+    assert store.set_discreet("aaaaaaaaaaaa", True).discreet is True
+    store.close()
