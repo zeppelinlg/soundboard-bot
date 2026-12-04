@@ -14,7 +14,7 @@ Une interface web sert à envoyer de nouveaux sons, choisir leur mot, les écout
   Pas de compte ni de mot de passe : être membre du serveur suffit. Pour restreindre l'accès,
   limite cette commande à un rôle dans *Paramètres du serveur → Intégrations*.
 - **`/son`** joue un son en proposant les noms au fil de la frappe.
-- **`/panneau`** (réservé à qui peut gérer le serveur) pose dans le salon courant un panneau de
+- **`/panneau`** (réservé à qui peut gérer le serveur et aux propriétaires du bot) pose dans le salon courant un panneau de
   boutons, un par son, qui se met à jour quand la bibliothèque change. Le bot doit pouvoir
   « Envoyer des messages » dans ce salon.
 - **Interface web** : clic sur un son = lecture dans ton salon vocal (ou dans le navigateur si
