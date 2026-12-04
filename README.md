@@ -13,6 +13,10 @@ Une interface web sert à envoyer de nouveaux sons, choisir leur mot, les écout
 - **`/soundboard`** : le bot répond, à toi seul, par un lien personnel vers l'interface web.
   Pas de compte ni de mot de passe : être membre du serveur suffit. Pour restreindre l'accès,
   limite cette commande à un rôle dans *Paramètres du serveur → Intégrations*.
+- **`/son`** joue un son en proposant les noms au fil de la frappe.
+- **`/panneau`** (réservé à qui peut gérer le serveur) pose dans le salon courant un panneau de
+  boutons, un par son, qui se met à jour quand la bibliothèque change. Le bot doit pouvoir
+  « Envoyer des messages » dans ce salon.
 - **Interface web** : clic sur un son = lecture dans ton salon vocal (ou dans le navigateur si
   tu n'es pas en vocal). Envoi par glisser-déposer.
 - À l'envoi, chaque son est contrôlé, débarrassé de ses silences de début et de fin, ramené à
@@ -25,8 +29,8 @@ Une interface web sert à envoyer de nouveaux sons, choisir leur mot, les écout
 3. Onglet **Bot** : décocher *Public Bot*, activer **Message Content Intent**, puis
    *Reset Token* et conserver le jeton.
 4. Inviter le bot (remplacer `APP_ID` par l'*Application ID*) :
-   `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=3212352`
-   (voir les salons, se connecter, parler, réagir, lire l'historique).
+   `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=3214400`
+   (voir les salons, se connecter, parler, réagir, lire l'historique, envoyer des messages).
 
 ## Lancer
 

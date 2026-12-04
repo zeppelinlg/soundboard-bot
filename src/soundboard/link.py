@@ -22,6 +22,15 @@ class PlayOutcome(StrEnum):
     OFFLINE = "offline"
 
 
+PLAY_ERRORS = {
+    PlayOutcome.NOT_IN_VOICE: "Rejoins d'abord un salon vocal sur Discord.",
+    PlayOutcome.NO_PERMISSION: "Le bot n'a pas le droit d'entrer ou de parler dans ce salon.",
+    PlayOutcome.CHANNEL_FULL: "Ce salon vocal est complet.",
+    PlayOutcome.QUEUE_FULL: "Trop de sons en attente, réessaie dans un instant.",
+    PlayOutcome.OFFLINE: "Le bot n'est pas connecté à Discord.",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class VoicePresence:
     guild: str
@@ -41,6 +50,9 @@ class BotLink(Protocol):
     def stop_for(self, user_id: str) -> bool:
         """Coupe le son sur le serveur où se trouve cette personne ; False s'il n'y avait rien."""
 
+    def sounds_changed(self) -> None:
+        """La bibliothèque a changé : les panneaux de boutons sont à réécrire."""
+
 
 class OfflineBot:
     def status(self) -> dict[str, Any]:
@@ -54,3 +66,6 @@ class OfflineBot:
 
     def stop_for(self, user_id: str) -> bool:
         return False
+
+    def sounds_changed(self) -> None:
+        return None

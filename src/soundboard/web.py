@@ -18,7 +18,7 @@ from aiohttp import BodyPartReader, web
 from . import audio, triggers
 from .auth import LOGIN, SESSION, SESSION_TTL_S, Signer
 from .config import Config
-from .link import BotLink, PlayOutcome
+from .link import PLAY_ERRORS, BotLink, PlayOutcome
 from .store import NAME_MAX_LENGTH, DuplicateTrigger, SoundStore, new_sound_id
 
 log = logging.getLogger(__name__)
@@ -49,14 +49,6 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     # Le lien de connexion porte un jeton dans son URL : il ne doit fuiter par aucun Referer.
     "Referrer-Policy": "no-referrer",
-}
-
-PLAY_ERRORS = {
-    PlayOutcome.NOT_IN_VOICE: "Rejoins d'abord un salon vocal sur Discord.",
-    PlayOutcome.NO_PERMISSION: "Le bot n'a pas le droit d'entrer ou de parler dans ce salon.",
-    PlayOutcome.CHANNEL_FULL: "Ce salon vocal est complet.",
-    PlayOutcome.QUEUE_FULL: "Trop de sons en attente, réessaie dans un instant.",
-    PlayOutcome.OFFLINE: "Le bot n'est pas connecté à Discord.",
 }
 
 LINK_EXPIRED = (
@@ -313,6 +305,7 @@ async def api_upload(request: web.Request) -> web.Response:
         upload.unlink(missing_ok=True)
 
     log.info("Son ajouté par %s : « %s » (mot « %s »)", sound.uploader_name, name, trigger)
+    app[BOT].sounds_changed()
     return web.json_response(sound.public(), status=201)
 
 
@@ -333,6 +326,7 @@ async def api_update(request: web.Request) -> web.Response:
         raise ApiError(409, f"Le mot « {trigger} » déclenche déjà un autre son.", "trigger") from None
     if updated is None:
         raise ApiError(404, "Ce son n'existe plus.", "missing")
+    app[BOT].sounds_changed()
     return web.json_response(updated.public())
 
 
@@ -340,6 +334,7 @@ async def api_delete(request: web.Request) -> web.Response:
     sound = _existing_sound(request)
     request.app[STORE].delete(sound.id)
     log.info("Son supprimé par %s : « %s »", request[USER]["name"], sound.name)
+    request.app[BOT].sounds_changed()
     return web.Response(status=204)
 
 
