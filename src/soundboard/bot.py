@@ -168,9 +168,24 @@ class SoundboardBot(discord.Client):
         )
         @app_commands.guild_only()
         @app_commands.guild_install()
-        @app_commands.default_permissions(manage_guild=True)
         async def panneau(interaction: discord.Interaction) -> None:
+            if not (interaction.permissions.manage_guild or self._is_owner(interaction.user.id)):
+                await interaction.response.send_message(
+                    "Seuls les gestionnaires du serveur et les propriétaires du bot peuvent "
+                    "poser le panneau.",
+                    ephemeral=True,
+                )
+                return
             await self._place_panel(interaction)
+
+    def _is_owner(self, user_id: int) -> bool:
+        """Propriétaire de l'application Discord, ou membre de l'équipe qui la détient."""
+        application = self.application
+        if application is None:
+            return False
+        if application.team is not None:
+            return any(member.id == user_id for member in application.team.members)
+        return application.owner.id == user_id
 
     def _find_sound(self, text: str) -> Sound | None:
         key = normalize(text)

@@ -426,3 +426,11 @@ async def test_library_change_rewrites_panels(bot, guild, store, monkeypatch):
     bot.sounds_changed()
     await bot._panel_refresh
     assert channel.messages[message_id][1] == ["gg", "Couper le son"]
+
+
+async def test_panel_command_is_for_server_managers_and_bot_owners(bot):
+    team = SimpleNamespace(members=[SimpleNamespace(id=42), SimpleNamespace(id=43)])
+    bot._application = SimpleNamespace(team=team, owner=SimpleNamespace(id=1))
+    assert bot._is_owner(42) and not bot._is_owner(7)
+    bot._application = SimpleNamespace(team=None, owner=SimpleNamespace(id=1))
+    assert bot._is_owner(1) and not bot._is_owner(42)
