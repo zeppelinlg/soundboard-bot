@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS sounds (
     play_count     INTEGER NOT NULL DEFAULT 0,
     last_played_at TEXT
 );
+CREATE TABLE IF NOT EXISTS panels (
+    guild_id    TEXT PRIMARY KEY,
+    channel_id  TEXT NOT NULL,
+    message_ids TEXT NOT NULL
+);
 """
 
 
@@ -229,3 +234,26 @@ class SoundStore:
         self._sounds[sound_id] = updated
         # L'index pointe sur les objets Sound : on le reconstruit pour qu'il rende le compteur à jour.
         self._index = self._build_index()
+
+    # --- panneaux de boutons (un par serveur Discord) ---
+
+    def panels(self) -> dict[int, tuple[int, list[int]]]:
+        """Par serveur : le salon du panneau et les messages qui le composent."""
+        return {
+            int(row["guild_id"]): (
+                int(row["channel_id"]),
+                [int(i) for i in row["message_ids"].split(",") if i],
+            )
+            for row in self._db.execute("SELECT * FROM panels")
+        }
+
+    def set_panel(self, guild_id: int, channel_id: int, message_ids: list[int]) -> None:
+        self._db.execute(
+            "INSERT INTO panels (guild_id, channel_id, message_ids) VALUES (?, ?, ?)"
+            " ON CONFLICT (guild_id) DO UPDATE SET channel_id = excluded.channel_id,"
+            " message_ids = excluded.message_ids",
+            (str(guild_id), str(channel_id), ",".join(str(i) for i in message_ids)),
+        )
+
+    def delete_panel(self, guild_id: int) -> None:
+        self._db.execute("DELETE FROM panels WHERE guild_id = ?", (str(guild_id),))

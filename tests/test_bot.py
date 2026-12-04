@@ -266,3 +266,163 @@ async def test_request_arriving_while_leaving_is_not_lost(bot, guild, store):
     await idle(bot, guild)
     assert extra == [PlayOutcome.OK]
     assert [e[0] for e in guild.log].count("played") == 2
+
+
+# --- panneau de boutons ---
+
+
+class FakeResponse:
+    def __init__(self) -> None:
+        self.deferred = False
+        self.messages: list[tuple[str, bool]] = []
+
+    async def defer(self, **options) -> None:
+        self.deferred = True
+
+    async def send_message(self, content, *, ephemeral=False, **options) -> None:
+        self.messages.append((content, ephemeral))
+
+
+def interaction_for(bot, guild, channel=None):
+    user = SimpleNamespace(voice=channel and SimpleNamespace(channel=channel))
+    return SimpleNamespace(client=bot, guild_id=guild.id, user=user, response=FakeResponse())
+
+
+class FakeTextChannel:
+    """Salon texte : retient les messages du panneau (identifiant -> libellés des boutons)."""
+
+    id = 77
+
+    def __init__(self) -> None:
+        self.messages: dict[int, tuple[str | None, list[str]]] = {}
+        self._next = 100
+
+    async def send(self, *, content, view):
+        self._next += 1
+        self.messages[self._next] = (content, [item.item.label for item in view.children])
+        return SimpleNamespace(id=self._next)
+
+    def get_partial_message(self, message_id: int):
+        channel = self
+
+        class Partial:
+            async def edit(self, *, content, view):
+                if message_id not in channel.messages:
+                    raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "inconnu")
+                channel.messages[message_id] = (content, [item.item.label for item in view.children])
+
+            async def delete(self):
+                channel.messages.pop(message_id, None)
+
+        return Partial()
+
+
+def many_sounds(count: int):
+    from soundboard.store import Sound
+
+    return [
+        Sound(
+            id=f"{i:012x}",
+            name=f"Son {i:02d}",
+            trigger=f"mot{i}",
+            trigger_key=f"mot{i}",
+            match_mode="exact",
+            duration_ms=1000,
+            size_bytes=1,
+            uploader_id="1",
+            uploader_name="Test",
+            created_at="2026-12-04T00:00:00+00:00",
+        )
+        for i in range(count)
+    ]
+
+
+async def test_panel_pages_respect_discord_limit_of_25_buttons():
+    from soundboard import panel
+
+    pages = panel.build_pages(many_sounds(30))
+    assert [len(view.children) for _, view in pages] == [25, 6]
+    assert pages[0][0] == panel.HEADER and pages[1][0] is None
+    assert pages[1][1].children[-1].item.label == "Couper le son"
+    ids = [item.item.custom_id for _, view in pages for item in view.children]
+    assert len(set(ids)) == 31 and ids[0] == "sb:play:000000000000"
+    assert panel.build_pages([])[0][0] == panel.EMPTY
+
+
+async def test_panel_render_edits_in_place_grows_shrinks_and_heals():
+    from soundboard import panel
+
+    channel = FakeTextChannel()
+    ids = await panel.render(channel, many_sounds(3), [])
+    assert len(ids) == 1 and channel.messages[ids[0]][1][:2] == ["Son 00", "Son 01"]
+
+    grown = await panel.render(channel, many_sounds(30), ids)
+    assert grown[0] == ids[0] and len(grown) == 2
+
+    shrunk = await panel.render(channel, many_sounds(2), grown)
+    assert shrunk == ids and list(channel.messages) == ids
+    assert channel.messages[ids[0]][1] == ["Son 00", "Son 01", "Couper le son"]
+
+    channel.messages.clear()  # quelqu'un a supprimé le message à la main
+    healed = await panel.render(channel, many_sounds(2), shrunk)
+    assert healed != shrunk and len(channel.messages) == 1
+
+
+async def test_play_button_plays_for_the_clicker(bot, guild, store):
+    from soundboard import panel
+
+    sound = store.match("bruh")
+    general = guild.voice_channels[0]
+
+    inside = interaction_for(bot, guild, general)
+    await panel.PlayButton(sound.id, sound.name).callback(inside)
+    await idle(bot, guild)
+    assert inside.response.deferred and inside.response.messages == []
+    assert ("joined", "Général") in guild.log
+
+    outside = interaction_for(bot, guild)
+    await panel.PlayButton(sound.id, sound.name).callback(outside)
+    assert outside.response.messages == [("Rejoins d'abord un salon vocal sur Discord.", True)]
+
+    gone = interaction_for(bot, guild, general)
+    await panel.PlayButton("f" * 12, "x").callback(gone)
+    assert gone.response.messages == [("Ce son n'existe plus.", True)]
+
+
+async def test_stop_button(bot, guild, store):
+    from soundboard import panel
+
+    general = guild.voice_channels[0]
+    guild.pace = 0.02
+    bot.request_play(store.match("bruh"), general)
+    await asyncio.sleep(0.2)
+    click = interaction_for(bot, guild, general)
+    await panel.StopButton().callback(click)
+    await idle(bot, guild)
+    assert click.response.deferred
+
+    idle_click = interaction_for(bot, guild, general)
+    await panel.StopButton().callback(idle_click)
+    assert idle_click.response.messages == [("Rien n'est en cours de lecture.", True)]
+
+
+async def test_library_change_rewrites_panels(bot, guild, store, monkeypatch):
+    import soundboard.bot as bot_module
+
+    monkeypatch.setattr(bot_module, "PANEL_REFRESH_DELAY_S", 0)
+    channel = FakeTextChannel()
+    bot.get_channel = lambda channel_id: channel if channel_id == channel.id else None
+    store.set_panel(guild.id, channel.id, [])
+
+    bot.sounds_changed()
+    bot.sounds_changed()  # deux changements rapprochés : une seule réécriture
+    await bot._panel_refresh
+    assert len(channel.messages) == 1
+    ((message_id, (_, labels)),) = channel.messages.items()
+    assert labels == ["bruh", "gg", "Couper le son"]
+    assert store.panels() == {guild.id: (channel.id, [message_id])}
+
+    store.delete("0" * 12)
+    bot.sounds_changed()
+    await bot._panel_refresh
+    assert channel.messages[message_id][1] == ["gg", "Couper le son"]

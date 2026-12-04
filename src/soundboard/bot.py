@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -9,6 +10,7 @@ import discord
 from aiohttp import web
 from discord import app_commands
 
+from . import panel
 from .auth import Signer
 from .config import Config
 from .link import PlayOutcome, VoicePresence
@@ -19,10 +21,19 @@ from .web import create_app, start_web
 
 log = logging.getLogger(__name__)
 
-# Voir les salons, s'y connecter, y parler ; réagir aux messages (retour d'erreur).
+# Voir les salons, s'y connecter, y parler ; réagir aux messages (retour d'erreur) ;
+# écrire dans un salon (panneau de boutons).
 INVITE_PERMISSIONS = discord.Permissions(
-    view_channel=True, connect=True, speak=True, add_reactions=True, read_message_history=True
+    view_channel=True,
+    connect=True,
+    speak=True,
+    add_reactions=True,
+    read_message_history=True,
+    send_messages=True,
 )
+
+# Délai avant de réécrire les panneaux : plusieurs changements rapprochés n'en font qu'un.
+PANEL_REFRESH_DELAY_S = 2.0
 
 REACTIONS = {
     PlayOutcome.NOT_IN_VOICE: "🔇",
@@ -64,6 +75,7 @@ class SoundboardBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self._stop_key = normalize(config.stop_word)
         self._web_runner: web.AppRunner | None = None
+        self._panel_refresh: asyncio.Task[None] | None = None
         self._register_commands()
 
     # --- cycle de vie -------------------------------------------------------------------
@@ -74,12 +86,15 @@ class SoundboardBot(discord.Client):
             self.config.host,
             self.config.port,
         )
+        self.add_dynamic_items(panel.PlayButton, panel.StopButton)
         try:
             await self.tree.sync()
         except discord.HTTPException:
             log.exception("Enregistrement des commandes / impossible")
 
     async def close(self) -> None:
+        if self._panel_refresh is not None:
+            self._panel_refresh.cancel()
         await self.players.shutdown()
         runner, self._web_runner = self._web_runner, None
         if runner is not None:
@@ -122,6 +137,99 @@ class SoundboardBot(discord.Client):
             await interaction.response.send_message(
                 "Son coupé." if stopped else "Rien n'est en cours de lecture.", ephemeral=True
             )
+
+        @self.tree.command(name="son", description="Joue un son dans ton salon vocal.")
+        @app_commands.describe(nom="Nom du son ou mot déclencheur")
+        @app_commands.guild_only()
+        @app_commands.guild_install()
+        async def son(interaction: discord.Interaction, nom: str) -> None:
+            sound = self.store.get(nom) or self._find_sound(nom)
+            if sound is None:
+                await interaction.response.send_message(
+                    f"Aucun son ne s'appelle « {nom} ».", ephemeral=True
+                )
+                return
+            await panel.play_from_interaction(interaction, sound.id, ack=f"▶ {sound.name}")
+
+        @son.autocomplete("nom")
+        async def son_autocomplete(
+            interaction: discord.Interaction, current: str
+        ) -> list[app_commands.Choice[str]]:
+            needle = normalize(current)
+            return [
+                app_commands.Choice(name=f"{sound.name} ({sound.trigger})"[:100], value=sound.id)
+                for sound in self.store.all()
+                if needle in normalize(sound.name) or needle in sound.trigger_key
+            ][:25]
+
+        @self.tree.command(
+            name="panneau",
+            description="Pose ici le panneau de boutons du soundboard (il se met à jour tout seul).",
+        )
+        @app_commands.guild_only()
+        @app_commands.guild_install()
+        @app_commands.default_permissions(manage_guild=True)
+        async def panneau(interaction: discord.Interaction) -> None:
+            await self._place_panel(interaction)
+
+    def _find_sound(self, text: str) -> Sound | None:
+        key = normalize(text)
+        for sound in self.store.all():
+            if key in (sound.trigger_key, normalize(sound.name)):
+                return sound
+        return None
+
+    async def _place_panel(self, interaction: discord.Interaction) -> None:
+        guild_id, channel = interaction.guild_id, interaction.channel
+        if guild_id is None or channel is None or not self.config.guild_allowed(guild_id):
+            await interaction.response.send_message(
+                "Ce serveur n'est pas autorisé à utiliser ce bot.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        previous = self.store.panels().get(guild_id)
+        try:
+            # Même salon : on réécrit en place. Autre salon : nouveau panneau, l'ancien est retiré.
+            reuse = previous[1] if previous and previous[0] == channel.id else []
+            message_ids = await panel.render(channel, self.store.all(), reuse)
+        except discord.Forbidden:
+            await interaction.followup.send(
+                "Je n'ai pas le droit d'écrire ici : donne-moi « Voir le salon » et « Envoyer des "
+                "messages » dans ce salon, puis relance `/panneau`.",
+                ephemeral=True,
+            )
+            return
+        self.store.set_panel(guild_id, channel.id, message_ids)
+        if previous and previous[0] != channel.id:
+            await self._remove_messages(previous[0], previous[1])
+        await interaction.followup.send(
+            "Panneau en place. Il suivra tout seul les sons ajoutés, renommés ou supprimés.",
+            ephemeral=True,
+        )
+
+    async def _remove_messages(self, channel_id: int, message_ids: list[int]) -> None:
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            return
+        for message_id in message_ids:
+            try:
+                await channel.get_partial_message(message_id).delete()
+            except discord.HTTPException:
+                pass
+
+    async def _refresh_panels(self) -> None:
+        await asyncio.sleep(PANEL_REFRESH_DELAY_S)
+        for guild_id, (channel_id, message_ids) in self.store.panels().items():
+            channel = self.get_channel(channel_id)
+            if channel is None:
+                continue  # salon supprimé ou bot retiré : le panneau reviendra avec `/panneau`
+            try:
+                kept = await panel.render(channel, self.store.all(), message_ids)
+            except discord.HTTPException as exc:
+                log.warning("Panneau du serveur %s non mis à jour : %s", guild_id, exc)
+                continue
+            if kept != message_ids:
+                self.store.set_panel(guild_id, channel_id, kept)
 
     async def _send_login_link(self, interaction: discord.Interaction) -> None:
         if interaction.guild_id is None or not self.config.guild_allowed(interaction.guild_id):
@@ -224,6 +332,11 @@ class SoundboardBot(discord.Client):
         if not self.is_ready() or self.is_closed():
             return PlayOutcome.OFFLINE
         return self.request_play(sound, self._voice_channel_of(user_id))
+
+    def sounds_changed(self) -> None:
+        if self._panel_refresh is not None and not self._panel_refresh.done():
+            self._panel_refresh.cancel()
+        self._panel_refresh = asyncio.create_task(self._refresh_panels())
 
     def stop_for(self, user_id: str) -> bool:
         channel = self._voice_channel_of(user_id)

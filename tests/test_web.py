@@ -18,6 +18,7 @@ class FakeBot:
         self.presence: VoicePresence | None = None
         self.played: list[tuple[str, str]] = []
         self.outcome = PlayOutcome.OK
+        self.changes = 0
 
     def status(self):
         return {"ready": True, "name": "Bot", "guilds": ["Serveur"]}
@@ -31,6 +32,9 @@ class FakeBot:
 
     def stop_for(self, user_id):
         return True
+
+    def sounds_changed(self):
+        self.changes += 1
 
 
 @pytest.fixture
@@ -134,6 +138,7 @@ async def test_upload_then_play_preview_edit_delete(client, bot, store, tone):
     assert (await client.delete(f"/api/sounds/{sound['id']}", headers=CSRF)).status == 204
     assert (await client.get(f"/api/sounds/{sound['id']}/audio")).status == 404
     assert (await (await client.get("/api/state")).json())["sounds"] == []
+    assert bot.changes == 3  # ajout, modification, suppression : les panneaux suivent
 
 
 async def test_play_reports_why_it_cannot(client, bot, tone):
