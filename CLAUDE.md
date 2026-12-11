@@ -27,15 +27,5 @@ SOUNDBOARD_DATA_DIR=/chemin/jetable .venv/bin/soundboard-bot --web-only   # inte
 
 ## Déploiement
 
-- **LXC 111 `audiobot`** (pve3, `10.101.0.46`, Debian 13), service systemd `soundboard-bot`
-  (utilisateur `soundboard`), venv `/opt/soundboard-bot/venv`, données `/var/lib/soundboard-bot`
-  (sons, SQLite, `secret.key`), configuration `/etc/soundboard-bot/soundboard-bot.env` (0640).
-- **Exposition** : `https://audiobot.zeppelinlg.com` → NPM #58, derrière tinyauth (`apps.acl`),
-  puis la session de l'app. Deux couches : tinyauth filtre qui atteint le site, le lien
-  `/soundboard` dit qui est la personne sur Discord.
-- **Mise à jour** (pas de déploiement automatique) : `pip wheel . --no-deps -w dist`, pousser la
-  roue dans la LXC, `/opt/soundboard-bot/venv/bin/pip install --upgrade <roue>`,
-  `systemctl restart soundboard-bot`.
-- Tant que `DISCORD_TOKEN` est vide, le drop-in
-  `/etc/systemd/system/soundboard-bot.service.d/web-only.conf` lance l'interface seule. Une fois
-  le jeton posé : supprimer ce drop-in, `systemctl daemon-reload`, redémarrer.
+Dépôt **public** (miroir GitHub) : rien d'interne ici — IP, numéros de CT, proxy, ACL. Hôte,
+exposition, mise à jour et mode interface seule : KB infra, page `kb/soundboard-bot`.
